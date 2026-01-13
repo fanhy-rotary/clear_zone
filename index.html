@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>生物科模擬：瓊脂平板擴散法</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f0f4f8;
+            touch-action: manipulation;
+        }
+        canvas {
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        .petri-dish-container {
+            position: relative;
+            margin: 0 auto;
+            border-radius: 50%;
+            background: white;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+            transition: border-color 0.3s ease;
+        }
+        /* Exp Dish */
+        .dish-lg {
+            width: 280px;
+            height: 280px;
+            border: 8px solid #cbd5e1;
+        }
+        /* Std Dish */
+        .dish-sm {
+            width: 220px;
+            height: 220px;
+            border: 6px solid #cbd5e1;
+            opacity: 0.9;
+        }
+        
+        .control-panel {
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: all 0.3s ease;
+        }
+        /* Custom Range Slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #e2e8f0;
+            border-radius: 2px;
+        }
+        .mode-btn.active {
+            background-color: white;
+            color: #1d4ed8;
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+        }
+        .mode-btn {
+            color: #64748b;
+        }
+        .label-badge {
+            font-size: 0.75rem;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            position: absolute;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255,255,255,0.9);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            white-space: nowrap;
+            z-index: 20;
+        }
+        /* Roleplay specific animations */
+        .fade-in {
+            animation: fadeIn 0.5s ease-in;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="text-slate-800 min-h-screen flex flex-col items-center py-6">
+
+    <!-- Header -->
+    <header class="text-center mb-6 px-4">
+        <h1 class="text-2xl md:text-3xl font-bold text-slate-800 mb-1">瓊脂平板擴散模擬器</h1>
+    </header>
+
+    <!-- Main Content -->
+    <div class="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-6 px-4">
+        
+        <!-- Left Column: Visualization (Span 7) -->
+        <div class="lg:col-span-7 flex flex-col items-center space-y-6">
+            
+            <!-- Mode Switcher -->
+            <div class="flex bg-slate-200 p-1 rounded-lg w-full max-w-md">
+                <button id="btn-amylase" onclick="setMode('amylase')" class="mode-btn active flex-1 py-2 text-xs md:text-sm font-medium rounded-md transition-all">澱粉酶實驗</button>
+                <button id="btn-antibiotic" onclick="setMode('antibiotic')" class="mode-btn flex-1 py-2 text-xs md:text-sm font-medium rounded-md transition-all">抗生素測試</button>
+                <button id="btn-roleplay" onclick="setMode('roleplay')" class="mode-btn flex-1 py-2 text-xs md:text-sm font-bold rounded-md transition-all text-purple-600">醫生角色扮演</button>
+            </div>
+
+            <!-- Dishes Container -->
+            <div class="flex flex-col md:flex-row items-center justify-center gap-6 w-full min-h-[320px]">
+                
+                <!-- Experimental Dish (Also used as Main Dish for Roleplay) -->
+                <div class="relative flex flex-col items-center transition-all duration-500" id="dish-exp-wrapper">
+                    <div id="label-exp" class="mb-2 font-bold text-blue-700 flex items-center">
+                        <span class="w-2 h-2 rounded-full bg-blue-600 mr-2"></span>
+                        實驗組 (Experimental)
+                    </div>
+                    
+                    <div class="petri-dish-container dish-lg" id="dish-exp-border">
+                        <canvas id="canvasExp" width="280" height="280"></canvas>
+                        
+                        <!-- Single Disc for Normal Modes -->
+                        <div id="disc-single" class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-8 h-8 bg-white rounded-full border border-slate-300 shadow-sm flex items-center justify-center z-10">
+                            <span class="text-[10px] font-bold text-slate-400">E</span>
+                        </div>
+
+                        <!-- 5 Discs for Roleplay Mode (Hidden by default) -->
+                        <div id="discs-roleplay" class="hidden w-full h-full absolute top-0 left-0">
+                            <!-- E (Center) -->
+                            <div class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-7 h-7 bg-white rounded-full border border-slate-300 shadow-sm flex items-center justify-center z-10">
+                                <span class="text-[10px] font-bold text-slate-400">E</span>
+                            </div>
+                            <!-- A (Top Left) -->
+                            <div class="absolute top-[28%] left-[28%] transform -translate-x-1/2 -translate-y-1/2 w-7 h-7 bg-white rounded-full border border-slate-300 shadow-sm flex items-center justify-center z-10">
+                                <span class="text-[10px] font-bold text-slate-600">A</span>
+                            </div>
+                            <!-- B (Top Right) -->
+                            <div class="absolute top-[28%] right-[28%] transform translate-x-1/2 -translate-y-1/2 w-7 h-7 bg-white rounded-full border border-slate-300 shadow-sm flex items-center justify-center z-10">
+                                <span class="text-[10px] font-bold text-slate-600">B</span>
+                            </div>
+                            <!-- C (Bottom Right) -->
+                            <div class="absolute bottom-[28%] right-[28%] transform translate-x-1/2 translate-y-1/2 w-7 h-7 bg-white rounded-full border border-slate-300 shadow-sm flex items-center justify-center z-10">
+                                <span class="text-[10px] font-bold text-slate-600">C</span>
+                            </div>
+                            <!-- D (Bottom Left) -->
+                            <div class="absolute bottom-[28%] left-[28%] transform -translate-x-1/2 translate-y-1/2 w-7 h-7 bg-white rounded-full border border-slate-300 shadow-sm flex items-center justify-center z-10">
+                                <span class="text-[10px] font-bold text-slate-600">D</span>
+                            </div>
+                        </div>
+
+                        <div id="badge-exp" class="label-badge text-slate-600">
+                            自訂變項
+                        </div>
+                    </div>
+                    <!-- Exp Result -->
+                    <div id="result-exp-container" class="mt-2 text-center">
+                        <div class="text-xs text-slate-500 uppercase tracking-wide">清晰區直徑</div>
+                        <div class="text-2xl font-bold text-slate-800"><span id="res-exp">0</span> <span class="text-sm text-slate-400">mm</span></div>
+                    </div>
+                </div>
+
+                <!-- Standard Dish (Comparison) - Hidden in Roleplay -->
+                <div class="relative flex flex-col items-center transition-all duration-300" id="dish-std-wrapper">
+                    <div class="mb-2 font-bold text-slate-500 flex items-center">
+                        <span class="w-2 h-2 rounded-full bg-slate-400 mr-2"></span>
+                        標準對照 (Standard)
+                    </div>
+                    <div class="petri-dish-container dish-sm" id="dish-std-border">
+                        <canvas id="canvasStd" width="220" height="220"></canvas>
+                        <!-- Filter Paper Disc -->
+                        <div class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-6 h-6 bg-white rounded-full border border-slate-300 shadow-sm flex items-center justify-center z-10">
+                            <span class="text-[8px] font-bold text-slate-400">S</span>
+                        </div>
+                        <div class="label-badge text-slate-500">
+                            濃度: 30% | 25°C
+                        </div>
+                    </div>
+                    <!-- Std Result -->
+                    <div class="mt-2 text-center opacity-75">
+                        <div class="text-xs text-slate-500 uppercase tracking-wide">清晰區直徑</div>
+                        <div class="text-xl font-bold text-slate-600"><span id="res-std">0</span> <span class="text-sm text-slate-400">mm</span></div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Legend & Time -->
+            <div class="flex items-center justify-between w-full max-w-lg bg-white px-5 py-3 rounded-full shadow-sm border border-slate-100">
+                <div class="flex items-center space-x-4 text-sm">
+                    <div class="flex items-center">
+                        <span id="legend-bg-color" class="w-3 h-3 rounded-full bg-blue-900 mr-2 border border-slate-200"></span>
+                        <span id="legend-bg-text">澱粉</span>
+                    </div>
+                    <div class="flex items-center">
+                        <span class="w-3 h-3 rounded-full bg-slate-50 mr-2 border border-slate-200"></span>
+                        <span id="legend-clear-text">清晰區</span>
+                    </div>
+                </div>
+                <div class="font-mono font-bold text-slate-600 bg-slate-100 px-3 py-1 rounded text-sm">
+                    Time: <span id="time-display">0</span> min
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Column: Controls (Span 5) -->
+        <div class="lg:col-span-5 control-panel p-6 md:p-8 flex flex-col h-fit min-h-[400px]">
+            
+            <!-- SECTION: Experiment Controls (For Amylase/Antibiotic Mode) -->
+            <div id="controls-experiment" class="space-y-6">
+                <div class="border-b border-slate-100 pb-2">
+                    <h2 class="text-xl font-bold text-slate-800">實驗參數設定</h2>
+                    <p class="text-sm text-slate-500">調整以下變項，與標準組進行比較</p>
+                </div>
+
+                <!-- Concentration Slider -->
+                <div class="space-y-3">
+                    <div class="flex justify-between items-end">
+                        <label class="font-medium text-slate-700">物質濃度 / 劑量</label>
+                        <span id="val-conc" class="text-sm font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded">50%</span>
+                    </div>
+                    <input type="range" id="concentration" min="0" max="100" value="50">
+                    <div class="flex justify-between text-[10px] text-slate-400">
+                        <span>0%</span>
+                        <span>標準 (30%)</span>
+                        <span>100%</span>
+                    </div>
+                </div>
+
+                <!-- Rate/Temp Slider -->
+                <div class="space-y-3">
+                    <div class="flex justify-between items-end">
+                        <label class="font-medium text-slate-700">溫度</label>
+                        <span id="val-rate" class="text-sm font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded">25°C</span>
+                    </div>
+                    <input type="range" id="rate" min="1" max="10" value="5">
+                    <div class="flex justify-between text-[10px] text-slate-400">
+                        <span>5°C</span>
+                        <span>25°C</span>
+                        <span>50°C</span>
+                    </div>
+                </div>
+
+                <div class="bg-blue-50 rounded-lg p-4 text-sm text-blue-800 border border-blue-100">
+                    <span class="font-bold block mb-1">💡 比較重點：</span>
+                    當實驗組的參數高於標準組（>30% 或 >25°C）時，留意清晰區擴大的速度差異。
+                </div>
+            </div>
+
+            <!-- SECTION: Roleplay Interface (Hidden by default) -->
+            <div id="controls-roleplay" class="hidden space-y-5 fade-in">
+                <div class="bg-red-50 border-l-4 border-red-500 p-4 rounded-r">
+                    <div class="flex items-center mb-2">
+                        <span class="bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded mr-2">急症</span>
+                        <h3 class="text-lg font-bold text-slate-800">病人：范sir (18歲)</h3>
+                    </div>
+                    <p class="text-sm text-slate-700 mb-2"><strong>症狀：</strong>小腿嚴重細菌感染，高燒不退。</p>
+                    <p class="text-sm text-slate-700"><strong>病史：</strong>曾服用抗生素 B 無效。請進行敏感性測試，選出最有效的藥物。</p>
+                </div>
+
+                <div class="space-y-2">
+                    <h4 class="font-bold text-slate-700">化驗室指令：</h4>
+                    <p class="text-sm text-slate-500">已將病人傷口的細菌塗在平碟上，並放置了 5 種試紙 (A, B, C, D, E)。請開始測試。</p>
+                </div>
+            </div>
+
+            <!-- Buttons Area -->
+            <div class="mt-auto pt-4 border-t border-slate-100">
+                <!-- Standard Buttons -->
+                <div id="btns-standard" class="grid grid-cols-2 gap-4">
+                    <button onclick="resetSim()" class="px-4 py-3 border border-slate-300 rounded-lg text-slate-600 font-medium hover:bg-slate-50 transition-colors flex items-center justify-center">
+                        <svg class="w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                        重置
+                    </button>
+                    <button id="btn-toggle" onclick="toggleSim()" class="px-4 py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors shadow-lg shadow-blue-200 flex items-center justify-center">
+                        <svg id="icon-play" class="w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        <span id="btn-text">開始比較</span>
+                    </button>
+                </div>
+
+                <!-- Prescription Buttons (Roleplay) -->
+                <div id="btns-prescription" class="hidden flex-col space-y-3 fade-in">
+                    <p class="text-sm font-bold text-center text-slate-700">測試完成！請選擇處方藥物：</p>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button onclick="prescribe('A')" class="p-3 border-2 border-slate-200 rounded-lg hover:border-blue-500 hover:bg-blue-50 transition-all font-bold text-slate-600">抗生素 A</button>
+                        <button onclick="prescribe('B')" class="p-3 border-2 border-slate-200 rounded-lg hover:border-blue-500 hover:bg-blue-50 transition-all font-bold text-slate-600">抗生素 B</button>
+                        <button onclick="prescribe('C')" class="p-3 border-2 border-slate-200 rounded-lg hover:border-blue-500 hover:bg-blue-50 transition-all font-bold text-slate-600">抗生素 C</button>
+                        <button onclick="prescribe('D')" class="p-3 border-2 border-slate-200 rounded-lg hover:border-blue-500 hover:bg-blue-50 transition-all font-bold text-slate-600">抗生素 D</button>
+                    </div>
+                    <div id="prescription-feedback" class="hidden p-3 rounded-lg text-sm font-bold text-center mt-2"></div>
+                    <button onclick="setMode('roleplay')" class="w-full mt-2 text-xs text-slate-400 hover:text-slate-600 underline">重試個案</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // State
+        let mode = 'amylase'; 
+        let isRunning = false;
+        let simTime = 0; 
+        let animationId = null;
+        
+        // Constants for Physics Model
+        const STD_CONC = 30; 
+        const STD_RATE = 5;  // 25°C
+        
+        const DISH_DIAMETER_MM = 90; // Standard Petri dish size
+        const MAX_ZONE_RADIUS_MM = 35; // Theoretical Max Radius
+        
+        // Roleplay Data (Positions relative to dish 0-1)
+        const ROLEPLAY_DATA = {
+            A: { x: 0.28, y: 0.28, maxR_MM: 20 }, 
+            B: { x: 0.72, y: 0.28, maxR_MM: 15 }, 
+            C: { x: 0.72, y: 0.72, maxR_MM: 28 }, // Best
+            D: { x: 0.28, y: 0.72, maxR_MM: 22 }, 
+            E: { x: 0.5, y: 0.5, maxR_MM: 0 }     // Center
+        };
+
+        // DOM Elements
+        const canvasExp = document.getElementById('canvasExp');
+        const canvasStd = document.getElementById('canvasStd');
+        const ctxExp = canvasExp.getContext('2d');
+        const ctxStd = canvasStd.getContext('2d');
+        
+        const concInput = document.getElementById('concentration');
+        const rateInput = document.getElementById('rate');
+        const concDisplay = document.getElementById('val-conc');
+        const rateDisplay = document.getElementById('val-rate');
+        const resExp = document.getElementById('res-exp');
+        const resStd = document.getElementById('res-std');
+        const timeDisplay = document.getElementById('time-display');
+        const btnText = document.getElementById('btn-text');
+        
+        // UI Sections
+        const dishExpWrapper = document.getElementById('dish-exp-wrapper');
+        const dishStdWrapper = document.getElementById('dish-std-wrapper');
+        const labelExp = document.getElementById('label-exp');
+        const badgeExp = document.getElementById('badge-exp');
+        const resultExpContainer = document.getElementById('result-exp-container');
+        
+        const controlsExperiment = document.getElementById('controls-experiment');
+        const controlsRoleplay = document.getElementById('controls-roleplay');
+        const btnsStandard = document.getElementById('btns-standard');
+        const btnsPrescription = document.getElementById('btns-prescription');
+        
+        const discSingle = document.getElementById('disc-single');
+        const discsRoleplay = document.getElementById('discs-roleplay');
+
+        // Mode Config
+        const colors = {
+            amylase: {
+                bg: '#172554', 
+                clear: '#f8fafc', 
+                border: '#cbd5e1',
+                legendBg: 'bg-blue-900',
+                legendText: '澱粉 (藍黑色)',
+                legendClear: '清晰區 (澱粉被分解)'
+            },
+            antibiotic: {
+                bg: '#fde047', 
+                clear: '#ffffff', 
+                border: '#fde047',
+                legendBg: 'bg-yellow-300',
+                legendText: '細菌菌苔 (混濁)',
+                legendClear: '清晰區 (細菌被殺死)',
+                roleplayBorder: '#f87171', // Red for roleplay patient
+                drawBg: (ctx, w, h) => {
+                    ctx.fillStyle = '#fde047';
+                    ctx.fillRect(0,0,w,h);
+                    for(let i=0; i<400; i++) {
+                        ctx.fillStyle = Math.random() > 0.5 ? '#fef9c3' : '#eab308';
+                        ctx.beginPath();
+                        ctx.arc(Math.random()*w, Math.random()*h, Math.random()*2.5, 0, Math.PI*2);
+                        ctx.fill();
+                    }
+                }
+            }
+        };
+
+        function init() {
+            setMode('amylase');
+        }
+
+        function setMode(newMode) {
+            mode = newMode;
+            resetSim();
+            
+            // UI Button State
+            document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById(`btn-${mode}`).classList.add('active');
+
+            // Handle Roleplay UI Switching
+            if (mode === 'roleplay') {
+                setupRoleplayUI();
+            } else {
+                setupNormalUI();
+            }
+            
+            drawAll();
+        }
+
+        function setupRoleplayUI() {
+            // Colors & Borders
+            const conf = colors.antibiotic;
+            const lBg = document.getElementById('legend-bg-color');
+            lBg.className = `w-3 h-3 rounded-full mr-2 border border-slate-200 ${conf.legendBg}`;
+            document.getElementById('legend-bg-text').textContent = conf.legendText;
+            document.getElementById('legend-clear-text').textContent = conf.legendClear;
+            document.getElementById('dish-exp-border').style.borderColor = conf.roleplayBorder;
+
+            // Layout Changes
+            dishStdWrapper.classList.add('hidden'); // Hide std dish
+            labelExp.innerHTML = '<span class="w-2 h-2 rounded-full bg-red-500 mr-2"></span>范sir的細菌樣本';
+            labelExp.classList.remove('text-blue-700');
+            labelExp.classList.add('text-red-600');
+            badgeExp.classList.add('hidden');
+            resultExpContainer.classList.add('hidden'); // Hide diameter text
+            
+            discSingle.classList.add('hidden');
+            discsRoleplay.classList.remove('hidden');
+
+            // Right Panel
+            controlsExperiment.classList.add('hidden');
+            controlsRoleplay.classList.remove('hidden');
+            btnsPrescription.classList.add('hidden');
+            btnsStandard.classList.remove('hidden');
+            btnText.textContent = "開始化驗";
+            document.getElementById('prescription-feedback').classList.add('hidden');
+        }
+
+        function setupNormalUI() {
+            const conf = colors[mode];
+            // Colors
+            const lBg = document.getElementById('legend-bg-color');
+            lBg.className = `w-3 h-3 rounded-full mr-2 border border-slate-200 ${conf.legendBg}`;
+            document.getElementById('legend-bg-text').textContent = conf.legendText;
+            document.getElementById('legend-clear-text').textContent = conf.legendClear;
+            document.getElementById('dish-exp-border').style.borderColor = conf.border;
+            document.getElementById('dish-std-border').style.borderColor = conf.border;
+
+            // Layout
+            dishStdWrapper.classList.remove('hidden');
+            labelExp.innerHTML = '<span class="w-2 h-2 rounded-full bg-blue-600 mr-2"></span>實驗組 (Experimental)';
+            labelExp.classList.add('text-blue-700');
+            labelExp.classList.remove('text-red-600');
+            badgeExp.classList.remove('hidden');
+            resultExpContainer.classList.remove('hidden');
+            
+            discSingle.classList.remove('hidden');
+            discsRoleplay.classList.add('hidden');
+
+            // Right Panel
+            controlsExperiment.classList.remove('hidden');
+            controlsRoleplay.classList.add('hidden');
+            btnsPrescription.classList.add('hidden');
+            btnsStandard.classList.remove('hidden');
+            btnText.textContent = "開始比較";
+        }
+
+        function updateLabels() {
+            concDisplay.textContent = concInput.value + "%";
+            
+            const r = parseInt(rateInput.value);
+            const temp = r * 5; // Convert 1-10 to 5-50°C
+            rateDisplay.textContent = temp + "°C";
+        }
+
+        // --- PHYSICS MODEL ---
+        // Calculates radius in MM independent of visual representation
+        function calculateRadiusMM(conc, rateVal, time) {
+            if (conc <= 0 || time <= 0) return 0;
+            
+            // Model: 
+            // Rate Factor: 5 is "Standard" (25C).
+            const rateFactor = rateVal / 5; 
+            
+            // Conc Factor: 30 is "Standard"
+            // We normalize so that 100% gives more spread than 30%.
+            // Let's say at 100% we want to approach max radius.
+            const concFactor = conc / 100;
+            
+            const timeFactor = time / 60;
+            
+            // Formula: Base calculation
+            // We want (30%, 25C, 60min) to produce a specific size.
+            // Let's say MAX_ZONE_RADIUS_MM is achievable at (100%, 50C, 60min).
+            // So we scale relative to that.
+            
+            // Simple Linear approx for school sim:
+            let rMM = MAX_ZONE_RADIUS_MM * concFactor * rateFactor * timeFactor * 1.5;
+            
+            // Cap at dish size - margin
+            if (rMM > MAX_ZONE_RADIUS_MM) rMM = MAX_ZONE_RADIUS_MM;
+            
+            return rMM;
+        }
+
+        // --- DRAWING LOGIC ---
+
+        function drawRoleplayPlate(ctx, width, height, time) {
+            ctx.clearRect(0, 0, width, height);
+            colors.antibiotic.drawBg(ctx, width, height);
+
+            const progress = time / 60;
+            // Visual scale: px per mm
+            const pxPerMM = width / DISH_DIAMETER_MM;
+
+            Object.keys(ROLEPLAY_DATA).forEach(key => {
+                const data = ROLEPLAY_DATA[key];
+                const cx = width * data.x;
+                const cy = height * data.y;
+                
+                const currentRadiusMM = data.maxR_MM * progress;
+                const currentRadiusPx = currentRadiusMM * pxPerMM;
+
+                // Only draw if radius is meaningful (> 1mm visual)
+                if (currentRadiusPx > 2) {
+                    ctx.beginPath();
+                    // Disc radius approx 3mm -> 3 * pxPerMM
+                    const discRadiusPx = 3 * pxPerMM;
+                    ctx.arc(cx, cy, currentRadiusPx + discRadiusPx, 0, Math.PI * 2);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fill();
+                }
+            });
+        }
+
+        function drawDish(ctx, width, height, radiusMM) {
+            ctx.clearRect(0, 0, width, height);
+            
+            // Background
+            if (mode === 'amylase') {
+                ctx.fillStyle = colors.amylase.bg;
+                ctx.fillRect(0, 0, width, height);
+            } else {
+                colors.antibiotic.drawBg(ctx, width, height);
+            }
+
+            // Convert MM to PX based on this canvas size
+            const pxPerMM = width / DISH_DIAMETER_MM;
+            const radiusPx = radiusMM * pxPerMM;
+
+            const cx = width / 2;
+            const cy = height / 2;
+            
+            if (radiusPx > 0) {
+                ctx.save();
+                ctx.beginPath();
+                // Disc radius approx 3mm
+                const discRadiusPx = 3 * pxPerMM;
+                
+                ctx.arc(cx, cy, radiusPx + discRadiusPx, 0, Math.PI * 2); 
+                ctx.fillStyle = (mode === 'amylase') ? colors.amylase.clear : colors.antibiotic.clear;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function drawAll() {
+            if (mode === 'roleplay') {
+                drawRoleplayPlate(ctxExp, 280, 280, simTime);
+            } else {
+                // 1. Calculate Physics (MM)
+                const expConc = parseInt(concInput.value);
+                const expRate = parseInt(rateInput.value);
+                
+                const rExpMM = calculateRadiusMM(expConc, expRate, simTime);
+                const rStdMM = calculateRadiusMM(STD_CONC, STD_RATE, simTime);
+                
+                // 2. Draw Visuals (Pixels)
+                // Exp Dish: 280px
+                drawDish(ctxExp, 280, 280, rExpMM);
+                
+                // Std Dish: 220px
+                drawDish(ctxStd, 220, 220, rStdMM);
+
+                // 3. Update Text (Diameter = radius * 2 + disc diameter ~6mm)
+                // Only show if reaction has started
+                const finalExpDiam = (rExpMM > 0) ? Math.round((rExpMM * 2) + 6) : 0;
+                const finalStdDiam = (rStdMM > 0) ? Math.round((rStdMM * 2) + 6) : 0;
+                
+                resExp.textContent = (simTime > 0) ? finalExpDiam : 0;
+                resStd.textContent = (simTime > 0) ? finalStdDiam : 0;
+            }
+        }
+
+        function animate() {
+            if (!isRunning) return;
+            simTime += 0.5; // Faster animation
+            
+            if (simTime >= 60) {
+                simTime = 60;
+                isRunning = false;
+                if (mode === 'roleplay') {
+                    showPrescriptionUI();
+                } else {
+                    btnText.textContent = "完成 (60min)";
+                }
+            } else {
+                timeDisplay.textContent = Math.floor(simTime);
+            }
+
+            drawAll();
+            if (isRunning) animationId = requestAnimationFrame(animate);
+        }
+
+        function toggleSim() {
+            if (simTime >= 60) {
+                resetSim();
+                // Auto start if reset from full
+                setTimeout(() => {
+                    isRunning = true;
+                    btnText.textContent = "暫停";
+                    animate();
+                }, 100);
+                return;
+            }
+            isRunning = !isRunning;
+            if (isRunning) {
+                btnText.textContent = "暫停";
+                animate();
+            } else {
+                btnText.textContent = "繼續";
+            }
+        }
+
+        function resetSim() {
+            isRunning = false;
+            simTime = 0;
+            cancelAnimationFrame(animationId);
+            timeDisplay.textContent = "0";
+            
+            if (mode === 'roleplay') {
+                btnText.textContent = "開始化驗";
+                btnsPrescription.classList.add('hidden');
+                btnsStandard.classList.remove('hidden');
+            } else {
+                btnText.textContent = "開始比較";
+            }
+            
+            drawAll();
+        }
+
+        function showPrescriptionUI() {
+            btnsStandard.classList.add('hidden');
+            btnsPrescription.classList.remove('hidden');
+        }
+
+        function prescribe(choice) {
+            const fb = document.getElementById('prescription-feedback');
+            fb.classList.remove('hidden');
+            
+            if (choice === 'C') {
+                fb.className = "p-3 rounded-lg text-sm font-bold text-center mt-2 bg-green-100 text-green-700 border border-green-200";
+                fb.innerHTML = "✅ 判斷正確！<br>抗生素 C 的清晰區最大，證明殺菌效能最強。范sir的病情已受控！";
+            } else if (choice === 'E') {
+                fb.className = "p-3 rounded-lg text-sm font-bold text-center mt-2 bg-red-100 text-red-700 border border-red-200";
+                fb.innerHTML = "❌ 錯誤！<br>E 是蒸餾水（對照組），沒有任何殺菌能力。";
+            } else if (choice === 'D') {
+                 fb.className = "p-3 rounded-lg text-sm font-bold text-center mt-2 bg-yellow-100 text-yellow-700 border border-yellow-200";
+                fb.innerHTML = "⚠️ 效果未夠好。<br>抗生素 D 雖然有效，但清晰區不夠 C 大。它可作為第二選擇 (Second Choice)。";
+            } else {
+                fb.className = "p-3 rounded-lg text-sm font-bold text-center mt-2 bg-red-100 text-red-700 border border-red-200";
+                fb.innerHTML = "❌ 效果不佳。<br>此抗生素的清晰區太小，未能有效殺死這類細菌。";
+            }
+        }
+
+        // Listeners
+        concInput.addEventListener('input', () => { 
+            updateLabels();
+            if(mode!=='roleplay' && !isRunning) drawAll(); 
+        });
+        rateInput.addEventListener('input', () => { 
+            updateLabels();
+            if(mode!=='roleplay' && !isRunning) drawAll(); 
+        });
+
+        init();
+
+    </script>
+</body>
+</html>
